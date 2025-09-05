@@ -1,0 +1,81 @@
+from machine import Pin,time_pulse_us
+from time import sleep_ms, sleep_us, ticks_ms, ticks_diff
+
+# Define pins (use appropriate GPIOs for your microcontroller)
+trigger = Pin(15, Pin.OUT)  # Trigger pin
+echo = Pin(4, Pin.IN)     # Echo pin
+buzzer = Pin(2, Pin.OUT)  # Buzzer pin for alerts (adjust pin as needed)
+
+def get_distance():
+    # Send a 10us pulse to trigger
+    trigger.off()
+    sleep_us(2)
+    trigger.on()
+    sleep_us(10)
+    trigger.off()
+
+    # Measure echo pulse duration in microseconds
+    duration = time_pulse_us(echo, 1, 30000)  # Timeout = 30ms
+
+    # Check for valid duration
+    if duration <= 0:
+        return None  # Invalid reading
+
+    # Calculate distance in cm (speed of sound = 34300 cm/s)
+    distance_cm = (duration / 2) / 29.1
+    return distance_cm
+
+# Main loop
+prev_distance = None  # Store previous valid distance
+prev_time = ticks_ms()  # Store previous time for speed calculation
+
+while True:
+    dist_list = []  # List for distance readings
+    for i in range(5):
+        dist = get_distance()
+        print("dist = ",dist)
+        if dist is not None and 2 <= dist <= 400:  # Valid range for HC-SR04
+            dist_list.append(dist)
+        sleep_ms(60)  # Recommended delay for HC-SR04 stability
+
+    # Calculate average distance
+    if dist_list:  # Ensure list is not empty
+        dist_m = sum(dist_list) / len(dist_list)
+    else:
+        dist_m = None  # No valid readings
+
+    # Calculate relative speed if previous distance exists
+    relative_speed = None
+    current_time = ticks_ms()
+    if dist_m is not None and prev_distance is not None:
+        delta_time = ticks_diff(current_time, prev_time) / 1000.0  # Seconds
+        if delta_time > 0:
+            relative_speed = (prev_distance - dist_m) / delta_time  # cm/s
+
+    # Collision warning logic
+    if dist_m is not None:
+        print("Distance: {:.2f} cm".format(dist_m), end="")
+        if relative_speed is not None:
+            print(", Relative Speed: {:.2f} cm/s".format(relative_speed))
+        else:
+            print()
+
+        # Warning if object is too close and approaching
+        if dist_m < 200 and relative_speed is not None and relative_speed > 50:
+            # Object within 2m and approaching faster than 0.5 m/s (1.8 km/h)
+            buzzer.on()
+            print("WARNING: Object approaching!")
+            sleep_ms(100)
+        else:
+            buzzer.off()
+
+    else:
+        print("No valid distance reading")
+        buzzer.off()
+
+    # Update previous values
+    if dist_m is not None:
+        prev_distance = dist_m
+        prev_time = current_time
+
+    sleep_ms(500)  # Update every 0.5 seconds

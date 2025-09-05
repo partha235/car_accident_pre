@@ -1,0 +1,41 @@
+from machine import Pin,time_pulse_us
+from time import sleep_ms, sleep_us, ticks_ms, ticks_diff
+
+# Define pins (use appropriate GPIOs for your microcontroller)
+trigger = Pin(15, Pin.OUT)  # Trigger pin
+echo = Pin(4, Pin.IN)     # Echo pin
+buzzer = Pin(2, Pin.OUT)  # Buzzer pin for alerts (adjust pin as needed)
+
+
+def get_distance():
+    # Send a 10us pulse to trigger
+    trigger.off()
+    sleep_us(2)
+    trigger.on()
+    sleep_us(10)
+    trigger.off()
+
+    # Measure echo pulse duration in microseconds
+    duration = time_pulse_us(echo, 1, 30000)  # Timeout = 30ms
+
+    # Check for valid duration
+    if duration <= 0:
+        return None  # Invalid reading
+
+    # Calculate distance in cm (speed of sound = 34300 cm/s)
+    distance_cm = (duration / 2) / 29.1
+    return distance_cm
+
+while True:
+    dist_list = []  # List for distance readings
+    for i in range(2):
+        dist = get_distance()
+        # print("dist = ",dist)
+        dist_list.append(dist)
+        sleep_ms(60)  # Recommended delay for HC-SR04 stability
+    
+    dist_cal= dist_list[0]-dist_list[1]
+    print("dist_c = ", dist_cal)
+    if (dist_cal>=2):
+        print("alert")
+        sleep_ms(100)

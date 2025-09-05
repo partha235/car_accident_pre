@@ -1,0 +1,123 @@
+from machine import Pin, SoftI2C, time_pulse_us, PWM
+from time import sleep_ms, sleep_us, ticks_ms, ticks_diff
+import ssd1306
+
+# Pin Definitions (ESP32)
+TRIGGER_PIN = 15  # HC-SR04 Trigger
+ECHO_PIN = 4      # HC-SR04 Echo
+BUZZER_PIN = 13   # Buzzer
+PWM_PIN = 14      # Motor PWM (motor enable 1 pin)
+MOTOR_EN1 = 26    # IN1 on L298N 
+MOTOR_EN2 = 27    # IN2 on L298N 
+I2C_SCL = 22      # OLED SCL
+I2C_SDA = 21      # OLED SDA
+
+# PWM Configuration
+PWM_FREQ = 5000  # 5kHz for motor
+BUZZER_FREQ = 1000  # 1kHz for buzzer
+
+# Initialize Pins
+trigger = Pin(TRIGGER_PIN, Pin.OUT)
+echo = Pin(ECHO_PIN, Pin.IN)
+buzzer = PWM(Pin(BUZZER_PIN), freq=BUZZER_FREQ)  # Buzzer as PWM for tone control
+motor_pwm = PWM(Pin(PWM_PIN), freq=PWM_FREQ)
+motor_en1 = Pin(MOTOR_EN1, Pin.OUT)
+motor_en2 = Pin(MOTOR_EN2, Pin.OUT)
+
+# Initialize OLED
+try:
+    i2c = SoftI2C(scl=Pin(I2C_SCL), sda=Pin(I2C_SDA))
+    if not i2c.scan():
+        print("I2C scan failed: No devices found")
+        oled = None
+    else:
+        oled = ssd1306.SSD1306_I2C(128, 64, i2c)
+        oled.text('Car Monitor', 0, 0)
+        oled.show()
+except Exception as e:
+    print("OLED init failed:", e)
+    oled = None
+
+# Function to get distance (HC-SR04)
+def get_distance():
+    trigger.off()
+    sleep_us(2)
+    trigger.on()
+    sleep_us(10)
+    trigger.off()
+    duration = time_pulse_us(echo, 1, 30000)
+    if duration <= 0:
+        return None 
+    distance_cm = (duration / 2) / 29.1  # Speed of sound: 343m/s
+    return distance_cm if 2 <= distance_cm <= 400 else None
+
+# Function to control motor speed (0-1023 for ESP32 10-bit PWM)
+def motor_speed(speed, forward=True):
+    motor_en1.value(0 if forward else 1)  # Set direction
+    motor_en2.value(1 if forward else 0)
+    motor_pwm.duty(min(max(speed, 0), 1023))  # Clamp to 0-1023
+
+# Main Loop
+prev_distance = None
+prev_time = ticks_ms()
+SAFE_DISTANCE = 200  # cm
+SAFE_SPEED = 50      # cm/s (1.8 km/h)
+
+while True:
+    # Default display
+    if oled:
+        oled.fill(0)
+        oled.text("Car Moving", 0, 0)
+        oled.text("No Vehicle", 0, 10)
+        oled.show()
+    
+    # Default motor speed (slow)
+    motor_speed(700)
+    buzzer.duty(0)  # Buzzer off
+
+    # Take distance measurements
+    dist_list = []
+    for i in range(2):
+        dist = get_distance()
+        if dist is not None:
+            dist_list.append(dist)
+        sleep_ms(60)
+    
+    # Calculate average distance and relative speed
+    dist_m = sum(dist_list) / len(dist_list) if dist_list else None
+    relative_speed = None
+    current_time = ticks_ms()
+    if dist_m is not None and prev_distance is not None:
+        delta_time = ticks_diff(current_time, prev_time) / 1000.0
+        if delta_time > 0:
+            relative_speed = (prev_distance - dist_m) / delta_time  # cm/s
+    
+    # Update display and alerts
+    if dist_m is not None:
+        print(f"Distance: {dist_m:.2f} cm", end="")
+        if relative_speed is not None:
+            print(f", Relative Speed: {relative_speed:.2f} cm/s")
+            if dist_m < SAFE_DISTANCE and relative_speed > SAFE_SPEED:
+                # Object approaching too close and fast
+                motor_speed(1000)  # Speed up motor
+                buzzer.duty(512)  # Half duty for audible tone
+                if oled:
+                    oled.fill(0)
+                    oled.text("Vehicle Found!", 0, 0)
+                    oled.text(f"Dist: {dist_m:.1f} cm", 0, 10)
+                    oled.text(f"Speed: {relative_speed:.1f} cm/s", 0, 20)
+                    oled.show()
+                print("ALERT: Vehicle approaching!")
+                sleep_ms(1000)  # Alert duration (reduced for responsiveness)
+            else:
+                buzzer.duty(0)
+        else:
+            print()
+    else:
+        print("No valid distance reading")
+        buzzer.duty(0)
+    
+    # Update previous values
+    prev_distance = dist_m
+    prev_time = current_time
+    sleep_ms(500)  # Main loop update rate
